@@ -67,6 +67,11 @@ class DualCamGlRenderer {
     private val paramsRef = AtomicReference(RenderParams())
     data class StreamInfo(val width: Int = 1080, val height: Int = 1920, val rotation: Int = 0)
     private val streams = arrayOf(AtomicReference(StreamInfo()), AtomicReference(StreamInfo()))
+    fun setStreamRotation(primary: Boolean, rotationDegrees: Int) {
+        val info = streams[if (primary) 0 else 1]
+        info.updateAndGet { it.copy(rotation = rotationDegrees) }
+        requestRender()
+    }
     fun setStreamInfo(primary: Boolean, width: Int, height: Int, rotationDegrees: Int) {
         streams[if (primary) 0 else 1].set(StreamInfo(width, height, rotationDegrees))
         requestRender()
