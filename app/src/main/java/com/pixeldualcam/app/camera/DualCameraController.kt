@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Size
+import android.view.Surface
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ConcurrentCamera
@@ -115,24 +116,30 @@ class DualCameraController(
         backSelector: CameraSelector,
         frontSelector: CameraSelector
     ) {
-        val backPreview = Preview.Builder().setTargetAspectRatio(AspectRatio.RATIO_4_3).build().apply {
+        val backPreview = Preview.Builder()
+            .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+            .setTargetRotation(Surface.ROTATION_0)
+            .build().apply {
             setSurfaceProvider(cameraExecutor) { request ->
                 val res = request.resolution
                 renderer.setStreamInfo(true, res.width, res.height, 0)
                 request.setTransformationInfoListener(cameraExecutor) { info ->
-                    renderer.setStreamRotation(true, info.rotationDegrees)
+                    renderer.setStreamTransform(true, info.rotationDegrees, info.cropRect.left, info.cropRect.top, info.cropRect.right, info.cropRect.bottom)
                 }
                 val surface = renderer.createCameraInputSurface(true, res.width, res.height)
                 request.provideSurface(surface, cameraExecutor) { surface.release() }
             }
         }
 
-        val frontPreview = Preview.Builder().setTargetAspectRatio(AspectRatio.RATIO_4_3).build().apply {
+        val frontPreview = Preview.Builder()
+            .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+            .setTargetRotation(Surface.ROTATION_0)
+            .build().apply {
             setSurfaceProvider(cameraExecutor) { request ->
                 val res = request.resolution
                 renderer.setStreamInfo(false, res.width, res.height, 0)
                 request.setTransformationInfoListener(cameraExecutor) { info ->
-                    renderer.setStreamRotation(false, info.rotationDegrees)
+                    renderer.setStreamTransform(false, info.rotationDegrees, info.cropRect.left, info.cropRect.top, info.cropRect.right, info.cropRect.bottom)
                 }
                 val surface = renderer.createCameraInputSurface(false, res.width, res.height)
                 request.provideSurface(surface, cameraExecutor) { surface.release() }
@@ -182,12 +189,15 @@ class DualCameraController(
             CameraSelector.DEFAULT_BACK_CAMERA
         }
 
-        val preview = Preview.Builder().setTargetAspectRatio(AspectRatio.RATIO_4_3).build().apply {
+        val preview = Preview.Builder()
+            .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+            .setTargetRotation(Surface.ROTATION_0)
+            .build().apply {
             setSurfaceProvider(cameraExecutor) { request ->
                 val res = request.resolution
                 renderer.setStreamInfo(true, res.width, res.height, 0)
                 request.setTransformationInfoListener(cameraExecutor) { info ->
-                    renderer.setStreamRotation(true, info.rotationDegrees)
+                    renderer.setStreamTransform(true, info.rotationDegrees, info.cropRect.left, info.cropRect.top, info.cropRect.right, info.cropRect.bottom)
                 }
                 val surface = renderer.createCameraInputSurface(true, res.width, res.height)
                 request.provideSurface(surface, cameraExecutor) { surface.release() }
