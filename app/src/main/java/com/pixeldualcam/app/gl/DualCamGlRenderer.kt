@@ -65,6 +65,12 @@ class DualCamGlRenderer {
     private val secondaryMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
 
     private val paramsRef = AtomicReference(RenderParams())
+    data class StreamInfo(val width: Int = 1080, val height: Int = 1920, val rotation: Int = 0)
+    private val streams = arrayOf(AtomicReference(StreamInfo()), AtomicReference(StreamInfo()))
+    fun setStreamInfo(primary: Boolean, width: Int, height: Int, rotationDegrees: Int) {
+        streams[if (primary) 0 else 1].set(StreamInfo(width, height, rotationDegrees))
+        requestRender()
+    }
     private val pendingCaptureRef = AtomicReference<((Bitmap?) -> Unit)?>(null)
     private val isReleased = AtomicBoolean(false)
     private val frameScheduled = AtomicBoolean(false)
@@ -86,6 +92,9 @@ class DualCamGlRenderer {
     private var uSecondaryZoomLoc = -1
     private var uMirrorPrimaryLoc = -1
     private var uMirrorSecondaryLoc = -1
+    private var uStreamAspectLoc = -1
+    private var uStreamRotationLoc = -1
+    private var uOutputAspectLoc = -1
 
     private val quadVertices: FloatBuffer = ByteBuffer
         .allocateDirect(4 * 4 * 4)
@@ -314,6 +323,9 @@ class DualCamGlRenderer {
         uSecondaryZoomLoc = GLES30.glGetUniformLocation(program, "uSecondaryZoom")
         uMirrorPrimaryLoc = GLES30.glGetUniformLocation(program, "uMirrorPrimary")
         uMirrorSecondaryLoc = GLES30.glGetUniformLocation(program, "uMirrorSecondary")
+        uStreamAspectLoc = GLES30.glGetUniformLocation(program, "uStreamAspect")
+        uStreamRotationLoc = GLES30.glGetUniformLocation(program, "uStreamRotation")
+        uOutputAspectLoc = GLES30.glGetUniformLocation(program, "uOutputAspect")
     }
 
     private fun drawFrame() {
@@ -393,6 +405,14 @@ class DualCamGlRenderer {
         GLES30.glUniform1i(uMirrorPrimaryLoc, if (params.mirrorPrimary) 1 else 0)
         GLES30.glUniform1i(uMirrorSecondaryLoc, if (params.mirrorSecondary) 1 else 0)
 
+        val stream0 = streams[0].get()
+        val stream1 = streams[1].get()
+        fun aspect(info: StreamInfo): Float = if (info.rotation % 180 == 0)
+            info.width.toFloat() / info.height.coerceAtLeast(1)
+            else info.height.toFloat() / info.width.coerceAtLeast(1)
+        GLES30.glUniform2f(uStreamAspectLoc, aspect(stream0), aspect(stream1))
+        GLES30.glUniform2i(uStreamRotationLoc, stream0.rotation, stream1.rotation)
+        GLES30.glUniform1f(uOutputAspectLoc, width.toFloat() / height.coerceAtLeast(1))
         quadVertices.position(0)
         GLES30.glEnableVertexAttribArray(0)
         GLES30.glVertexAttribPointer(0, 2, GLES30.GL_FLOAT, false, 16, quadVertices)
@@ -466,30 +486,38 @@ uniform float uPrimaryZoom;
 uniform float uSecondaryZoom;
 uniform int uMirrorPrimary;
 uniform int uMirrorSecondary;
+uniform vec2 uStreamAspect;
+uniform ivec2 uStreamRotation;
+uniform float uOutputAspect;
 
 float sdRoundedBox(vec2 p, vec2 b, float r) {
     vec2 q = abs(p) - b + vec2(r);
     return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
 }
 
-vec2 applyZoomAndMirror(vec2 uv, float zoom, int mirror) {
-    vec2 centered = (uv - vec2(0.5)) / max(zoom, 1.0) + vec2(0.5);
-    if (mirror == 1) {
-        centered.x = 1.0 - centered.x;
-    }
-    return clamp(centered, 0.001, 0.999);
+vec2 cameraUv(vec2 uv, float srcAspect, float dstAspect, int rotation, int mirror, float zoom) {
+    float ratio = srcAspect / max(dstAspect, 0.001);
+    vec2 p = uv;
+    // Fit entire sensor frame without stretching or cropping.
+    if (ratio > 1.0) p.y = (p.y - 0.5) * ratio + 0.5;
+    else p.x = (p.x - 0.5) / max(ratio, 0.001) + 0.5;
+    p = (p - 0.5) / max(zoom, 1.0) + 0.5;
+    if (mirror == 1) p.x = 1.0 - p.x;
+    if (rotation == 90) p = vec2(p.y, 1.0 - p.x);
+    else if (rotation == 180) p = vec2(1.0 - p.x, 1.0 - p.y);
+    else if (rotation == 270) p = vec2(1.0 - p.y, p.x);
+    return p;
 }
 
-vec4 sampleCamera(int isSecondaryStream, vec2 uv) {
-    if (isSecondaryStream == 0) {
-        vec2 z = applyZoomAndMirror(uv, uPrimaryZoom, uMirrorPrimary);
-        vec2 t = (uPrimaryMatrix * vec4(z, 0.0, 1.0)).xy;
-        return texture(uPrimaryTex, t);
-    } else {
-        vec2 z = applyZoomAndMirror(uv, uSecondaryZoom, uMirrorSecondary);
-        vec2 t = (uSecondaryMatrix * vec4(z, 0.0, 1.0)).xy;
-        return texture(uSecondaryTex, t);
+vec4 sampleCamera(int stream, vec2 uv, float dstAspect) {
+    if (stream == 0) {
+        vec2 p = cameraUv(uv, uStreamAspect.x, dstAspect, uStreamRotation.x, uMirrorPrimary, uPrimaryZoom);
+        if (any(lessThan(p, vec2(0.0))) || any(greaterThan(p, vec2(1.0)))) return vec4(0.0,0.0,0.0,1.0);
+        return texture(uPrimaryTex, (uPrimaryMatrix * vec4(p, 0.0, 1.0)).xy);
     }
+    vec2 p = cameraUv(uv, uStreamAspect.y, dstAspect, uStreamRotation.y, uMirrorSecondary, uSecondaryZoom);
+    if (any(lessThan(p, vec2(0.0))) || any(greaterThan(p, vec2(1.0)))) return vec4(0.0,0.0,0.0,1.0);
+    return texture(uSecondaryTex, (uSecondaryMatrix * vec4(p, 0.0, 1.0)).xy);
 }
 
 void main() {
@@ -497,7 +525,7 @@ void main() {
     int fgStream = (uSwap == 0) ? 1 : 0;
 
     if (uDualEnabled == 0) {
-        fragColor = sampleCamera(0, vUv);
+        fragColor = sampleCamera(0, vUv, uOutputAspect);
         return;
     }
 
@@ -510,15 +538,15 @@ void main() {
         }
         if (vUv.y >= 0.5) {
             vec2 topUv = vec2(vUv.x, (vUv.y - 0.5) * 2.0);
-            fragColor = sampleCamera(fgStream, topUv);
+            fragColor = sampleCamera(fgStream, topUv, uOutputAspect * 2.0);
         } else {
             vec2 botUv = vec2(vUv.x, vUv.y * 2.0);
-            fragColor = sampleCamera(bgStream, botUv);
+            fragColor = sampleCamera(bgStream, botUv, uOutputAspect * 2.0);
         }
         return;
     }
 
-    vec4 bgColor = sampleCamera(bgStream, vUv);
+    vec4 bgColor = sampleCamera(bgStream, vUv, uOutputAspect);
 
     // Aspect-corrected offset from PiP center
     vec2 p = vUv - uPipCenter;
@@ -553,7 +581,7 @@ void main() {
     float innerMask = 1.0 - smoothstep(-aa, aa, sdf);
     float outerMask = 1.0 - smoothstep(-aa, aa, sdf - uBorderWidth);
 
-    vec4 fgColor = sampleCamera(fgStream, clamp(localUv, 0.0, 1.0));
+    vec4 fgColor = sampleCamera(fgStream, localUv, 1.0);
     vec4 withBorder = mix(vec4(uBorderColor, 1.0), fgColor, innerMask);
     fragColor = mix(bgColor, withBorder, outerMask);
 }
