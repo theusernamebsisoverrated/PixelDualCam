@@ -65,15 +65,25 @@ class DualCamGlRenderer {
     private val secondaryMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
 
     private val paramsRef = AtomicReference(RenderParams())
-    data class StreamInfo(val width: Int = 1080, val height: Int = 1920, val rotation: Int = 0)
+    data class StreamInfo(
+        val width: Int = 1080, val height: Int = 1920,
+        val rotation: Int = 0,
+        val cropLeft: Int = 0, val cropTop: Int = 0,
+        val cropRight: Int = 1080, val cropBottom: Int = 1920
+    )
     private val streams = arrayOf(AtomicReference(StreamInfo()), AtomicReference(StreamInfo()))
-    fun setStreamRotation(primary: Boolean, rotationDegrees: Int) {
+    fun setStreamTransform(primary: Boolean, rotationDegrees: Int,
+                           left: Int, top: Int, right: Int, bottom: Int) {
         val info = streams[if (primary) 0 else 1]
-        info.updateAndGet { it.copy(rotation = rotationDegrees) }
+        info.updateAndGet {
+            it.copy(rotation = ((rotationDegrees % 360) + 360) % 360,
+                cropLeft = left, cropTop = top, cropRight = right, cropBottom = bottom)
+        }
         requestRender()
     }
     fun setStreamInfo(primary: Boolean, width: Int, height: Int, rotationDegrees: Int) {
-        streams[if (primary) 0 else 1].set(StreamInfo(width, height, rotationDegrees))
+        streams[if (primary) 0 else 1].set(StreamInfo(width, height, rotationDegrees,
+            cropRight = width, cropBottom = height))
         requestRender()
     }
     private val pendingCaptureRef = AtomicReference<((Bitmap?) -> Unit)?>(null)
@@ -100,6 +110,8 @@ class DualCamGlRenderer {
     private var uStreamAspectLoc = -1
     private var uStreamRotationLoc = -1
     private var uOutputAspectLoc = -1
+    private var uCrop0Loc = -1
+    private var uCrop1Loc = -1
 
     private val quadVertices: FloatBuffer = ByteBuffer
         .allocateDirect(4 * 4 * 4)
@@ -331,6 +343,8 @@ class DualCamGlRenderer {
         uStreamAspectLoc = GLES30.glGetUniformLocation(program, "uStreamAspect")
         uStreamRotationLoc = GLES30.glGetUniformLocation(program, "uStreamRotation")
         uOutputAspectLoc = GLES30.glGetUniformLocation(program, "uOutputAspect")
+        uCrop0Loc = GLES30.glGetUniformLocation(program, "uCrop0")
+        uCrop1Loc = GLES30.glGetUniformLocation(program, "uCrop1")
     }
 
     private fun drawFrame() {
@@ -412,9 +426,21 @@ class DualCamGlRenderer {
 
         val stream0 = streams[0].get()
         val stream1 = streams[1].get()
-        fun aspect(info: StreamInfo): Float = if (info.rotation % 180 == 0)
-            info.width.toFloat() / info.height.coerceAtLeast(1)
-            else info.height.toFloat() / info.width.coerceAtLeast(1)
+        fun aspect(info: StreamInfo): Float {
+            val w = (info.cropRight - info.cropLeft).coerceAtLeast(1).toFloat()
+            val h = (info.cropBottom - info.cropTop).coerceAtLeast(1).toFloat()
+            return if (info.rotation % 180 == 0) w / h else h / w
+        }
+        fun crop(info: StreamInfo): FloatArray = floatArrayOf(
+            info.cropLeft.toFloat() / info.width.coerceAtLeast(1),
+            info.cropTop.toFloat() / info.height.coerceAtLeast(1),
+            info.cropRight.toFloat() / info.width.coerceAtLeast(1),
+            info.cropBottom.toFloat() / info.height.coerceAtLeast(1)
+        )
+        val crop0 = crop(stream0)
+        val crop1 = crop(stream1)
+        GLES30.glUniform4fv(uCrop0Loc, 1, crop0, 0)
+        GLES30.glUniform4fv(uCrop1Loc, 1, crop1, 0)
         GLES30.glUniform2f(uStreamAspectLoc, aspect(stream0), aspect(stream1))
         GLES30.glUniform2i(uStreamRotationLoc, stream0.rotation, stream1.rotation)
         GLES30.glUniform1f(uOutputAspectLoc, width.toFloat() / height.coerceAtLeast(1))
@@ -494,35 +520,44 @@ uniform int uMirrorSecondary;
 uniform vec2 uStreamAspect;
 uniform ivec2 uStreamRotation;
 uniform float uOutputAspect;
+uniform vec4 uCrop0;
+uniform vec4 uCrop1;
 
 float sdRoundedBox(vec2 p, vec2 b, float r) {
     vec2 q = abs(p) - b + vec2(r);
     return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
 }
 
-vec2 cameraUv(vec2 uv, float srcAspect, float dstAspect, int rotation, int mirror, float zoom) {
-    float ratio = srcAspect / max(dstAspect, 0.001);
+// Coordinate spaces: output UV (upright) -> crop-adjusted buffer UV ->
+// SurfaceTexture transform -> external OES texture. CameraX owns sensor rotation.
+vec2 cameraUv(vec2 uv, float srcAspect, float dstAspect, int rotation,
+              int mirror, float zoom, vec4 crop) {
     vec2 p = uv;
-    // Match CameraX PreviewView FILL_CENTER: crop excess sensor image,
-    // never distort it to the destination's aspect ratio.
+    // Center-crop in upright display space, preserving native pixel proportions.
+    float ratio = srcAspect / max(dstAspect, 0.001);
     if (ratio > 1.0) p.x = (p.x - 0.5) / ratio + 0.5;
     else p.y = (p.y - 0.5) * ratio + 0.5;
     p = (p - 0.5) / max(zoom, 1.0) + 0.5;
     if (mirror == 1) p.x = 1.0 - p.x;
+    // Inverse of CameraX's clockwise buffer-to-upright rotation.
     if (rotation == 90) p = vec2(p.y, 1.0 - p.x);
     else if (rotation == 180) p = vec2(1.0 - p.x, 1.0 - p.y);
     else if (rotation == 270) p = vec2(1.0 - p.y, p.x);
-    return p;
+    return mix(crop.xy, crop.zw, p);
 }
 
 vec4 sampleCamera(int stream, vec2 uv, float dstAspect) {
     if (stream == 0) {
-        vec2 p = cameraUv(uv, uStreamAspect.x, dstAspect, uStreamRotation.x, uMirrorPrimary, uPrimaryZoom);
-        if (any(lessThan(p, vec2(0.0))) || any(greaterThan(p, vec2(1.0)))) return vec4(0.0,0.0,0.0,1.0);
+        vec2 p = cameraUv(uv, uStreamAspect.x, dstAspect, uStreamRotation.x,
+                          uMirrorPrimary, uPrimaryZoom, uCrop0);
+        if (any(lessThan(p, vec2(0.0))) || any(greaterThan(p, vec2(1.0))))
+            return vec4(0.0, 0.0, 0.0, 1.0);
         return texture(uPrimaryTex, (uPrimaryMatrix * vec4(p, 0.0, 1.0)).xy);
     }
-    vec2 p = cameraUv(uv, uStreamAspect.y, dstAspect, uStreamRotation.y, uMirrorSecondary, uSecondaryZoom);
-    if (any(lessThan(p, vec2(0.0))) || any(greaterThan(p, vec2(1.0)))) return vec4(0.0,0.0,0.0,1.0);
+    vec2 p = cameraUv(uv, uStreamAspect.y, dstAspect, uStreamRotation.y,
+                      uMirrorSecondary, uSecondaryZoom, uCrop1);
+    if (any(lessThan(p, vec2(0.0))) || any(greaterThan(p, vec2(1.0))))
+        return vec4(0.0, 0.0, 0.0, 1.0);
     return texture(uSecondaryTex, (uSecondaryMatrix * vec4(p, 0.0, 1.0)).xy);
 }
 
