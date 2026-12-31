@@ -119,6 +119,9 @@ class DualCameraController(
             setSurfaceProvider(cameraExecutor) { request ->
                 val res = request.resolution
                 renderer.setStreamInfo(true, res.width, res.height, 0)
+                request.setTransformationInfoListener(cameraExecutor) { info ->
+                    renderer.setStreamRotation(true, info.rotationDegrees)
+                }
                 val surface = renderer.createCameraInputSurface(true, res.width, res.height)
                 request.provideSurface(surface, cameraExecutor) { surface.release() }
             }
@@ -128,6 +131,9 @@ class DualCameraController(
             setSurfaceProvider(cameraExecutor) { request ->
                 val res = request.resolution
                 renderer.setStreamInfo(false, res.width, res.height, 0)
+                request.setTransformationInfoListener(cameraExecutor) { info ->
+                    renderer.setStreamRotation(false, info.rotationDegrees)
+                }
                 val surface = renderer.createCameraInputSurface(false, res.width, res.height)
                 request.provideSurface(surface, cameraExecutor) { surface.release() }
             }
@@ -180,6 +186,9 @@ class DualCameraController(
             setSurfaceProvider(cameraExecutor) { request ->
                 val res = request.resolution
                 renderer.setStreamInfo(true, res.width, res.height, 0)
+                request.setTransformationInfoListener(cameraExecutor) { info ->
+                    renderer.setStreamRotation(true, info.rotationDegrees)
+                }
                 val surface = renderer.createCameraInputSurface(true, res.width, res.height)
                 request.provideSurface(surface, cameraExecutor) { surface.release() }
             }
@@ -216,15 +225,6 @@ class DualCameraController(
                 exposureIndex = 0,
                 statusBanner = banner
             )
-        }
-        // CameraX SurfaceRequest has no rotationDegrees property. CameraInfo
-        // supplies sensor-to-display rotation once binding completes.
-        val displayRotation = android.view.Surface.ROTATION_0
-        primaryCamera?.cameraInfo?.let {
-            renderer.setStreamRotation(true, it.getSensorRotationDegrees(displayRotation))
-        }
-        secondaryCamera?.cameraInfo?.let {
-            renderer.setStreamRotation(false, it.getSensorRotationDegrees(displayRotation))
         }
         applyFlashOption(_state.value.flashOption)
     }
