@@ -503,9 +503,10 @@ float sdRoundedBox(vec2 p, vec2 b, float r) {
 vec2 cameraUv(vec2 uv, float srcAspect, float dstAspect, int rotation, int mirror, float zoom) {
     float ratio = srcAspect / max(dstAspect, 0.001);
     vec2 p = uv;
-    // Fit entire sensor frame without stretching or cropping.
-    if (ratio > 1.0) p.y = (p.y - 0.5) * ratio + 0.5;
-    else p.x = (p.x - 0.5) / max(ratio, 0.001) + 0.5;
+    // Match CameraX PreviewView FILL_CENTER: crop excess sensor image,
+    // never distort it to the destination's aspect ratio.
+    if (ratio > 1.0) p.x = (p.x - 0.5) / ratio + 0.5;
+    else p.y = (p.y - 0.5) * ratio + 0.5;
     p = (p - 0.5) / max(zoom, 1.0) + 0.5;
     if (mirror == 1) p.x = 1.0 - p.x;
     if (rotation == 90) p = vec2(p.y, 1.0 - p.x);
