@@ -14,6 +14,7 @@ import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -114,17 +115,19 @@ class DualCameraController(
         backSelector: CameraSelector,
         frontSelector: CameraSelector
     ) {
-        val backPreview = Preview.Builder().build().apply {
+        val backPreview = Preview.Builder().setTargetAspectRatio(AspectRatio.RATIO_4_3).build().apply {
             setSurfaceProvider(cameraExecutor) { request ->
                 val res = request.resolution
+                renderer.setStreamInfo(true, res.width, res.height, request.rotationDegrees)
                 val surface = renderer.createCameraInputSurface(true, res.width, res.height)
                 request.provideSurface(surface, cameraExecutor) { surface.release() }
             }
         }
 
-        val frontPreview = Preview.Builder().build().apply {
+        val frontPreview = Preview.Builder().setTargetAspectRatio(AspectRatio.RATIO_4_3).build().apply {
             setSurfaceProvider(cameraExecutor) { request ->
                 val res = request.resolution
+                renderer.setStreamInfo(false, res.width, res.height, request.rotationDegrees)
                 val surface = renderer.createCameraInputSurface(false, res.width, res.height)
                 request.provideSurface(surface, cameraExecutor) { surface.release() }
             }
@@ -173,9 +176,10 @@ class DualCameraController(
             CameraSelector.DEFAULT_BACK_CAMERA
         }
 
-        val preview = Preview.Builder().build().apply {
+        val preview = Preview.Builder().setTargetAspectRatio(AspectRatio.RATIO_4_3).build().apply {
             setSurfaceProvider(cameraExecutor) { request ->
                 val res = request.resolution
+                renderer.setStreamInfo(true, res.width, res.height, request.rotationDegrees)
                 val surface = renderer.createCameraInputSurface(true, res.width, res.height)
                 request.provideSurface(surface, cameraExecutor) { surface.release() }
             }
