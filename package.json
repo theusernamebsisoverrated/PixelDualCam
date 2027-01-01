@@ -1,0 +1,12 @@
+{
+  "name": "pixel-dual-cam-preview",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node preview-server.mjs",
+    "start": "node preview-server.mjs",
+    "build": "node -e \"console.log('PixelDualCam preview ready (Android APK builds via Gradle / GitHub Actions).')\"",
+    "lint": "node --check preview-server.mjs"
+  }
+}
